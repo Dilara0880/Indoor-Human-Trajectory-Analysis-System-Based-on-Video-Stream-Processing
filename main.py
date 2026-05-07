@@ -4,6 +4,8 @@ import os
 import time
 
 from custom_io.video_reader import VideoReader
+from utils.preprocessing import Preprocessor
+
 from detection.detector import DetectorTracker
 from trajectories.trajectory_builder import TrajectoryBuilder
 from tracking.stable_tracker import StableTracker
@@ -18,7 +20,7 @@ from data.exporter import DataExporter
 
 def get_color(track_id):
     return (
-        int(track_id * 37) % 255,
+        int(track_id * 13) % 255,
         int(track_id * 17) % 255,
         int(track_id * 29) % 255
     )
@@ -53,12 +55,64 @@ def draw_trajectories(frame, trajectories):
 
             cv2.line(frame, (x1, y1), (x2, y2), color, 2)
 
+def draw_final_loitering(frame, trajectories, events):
+
+    for event in events:
+
+        track_id = event["track_id"]
+
+        if track_id not in trajectories:
+            continue
+
+        points = trajectories[track_id]
+
+        if len(points) < 2:
+            continue
+
+        # trajectory
+        for i in range(1, len(points)):
+
+            x1, y1, _ = points[i - 1]
+            x2, y2, _ = points[i]
+
+            cv2.line(
+                frame,
+                (x1, y1),
+                (x2, y2),
+                (0, 0, 255),
+                3
+            )
+
+        # center zone
+        center_x, center_y = event["center"]
+
+        radius = int(max(event["width"], event["height"]) / 2)
+
+        cv2.circle(
+            frame,
+            (center_x, center_y),
+            max(radius, 40),
+            (0, 0, 255),
+            3
+        )
+
+        # label
+        cv2.putText(
+            frame,
+            f"LOITERING {event['duration']:.1f}s",
+            (center_x - 60, center_y - 50),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 0, 255),
+            2
+        )
 
 def main(save_video=False):
-
-    video_path = "test_input/1_cut.mp4"
-
+    video_path= 'test_input/Sens IP Camera retail store.mp4'
+    # video_path = "test_input/cropped_test_video.mp4"
+    # video_path = "/Users/dilaraorazmetova/HSE/diplom/data/test_video.mp4"
     reader = VideoReader(video_path)
+    preprocessor = Preprocessor(target_size=(640, 480))
     detector_tracker = DetectorTracker()
 
     trajectory_builder = TrajectoryBuilder()
@@ -67,7 +121,7 @@ def main(save_video=False):
     id_mapper = IDMapper()
 
     heatmap = None
-    loitering = LoiteringDetector(time_threshold=3, distance_threshold=120)
+    loitering = LoiteringDetector(time_threshold=3, area_threshold=12000, window_size=10)
     clustering = TrajectoryClustering(eps=150, min_samples=1)
 
     writer = None
@@ -88,13 +142,17 @@ def main(save_video=False):
         writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
 
     frame_count = 0
-    all_events = []
+    all_events = {}
     
     for frame in reader.read():
+        current_events = []
 
         timestamp = time.time()
         frame_count += 1
 
+        # --- preprocessing ---
+        frame_processed = preprocessor.process(frame)
+        
         # --- 1. detection + tracking ---
         raw_tracks = detector_tracker.detect_and_track(frame)
 
@@ -118,9 +176,14 @@ def main(save_video=False):
 
         # --- 6. events ---
         events = loitering.update(trajectories)
-        all_events.extend(events)
+        current_events.extend(events)
+        for event in current_events:
 
-        # --- 7. visualization ---
+            track_id = event["track_id"]
+
+            all_events[track_id] = event
+
+        # --- 6. heatmap visualization ---
         frame_vis = heatmap.draw(frame.copy())
 
         draw(frame_vis, tracks)
@@ -146,25 +209,50 @@ def main(save_video=False):
 
     # --- final analytics ---
     trajectories = trajectory_builder.get_trajectories()
+    final_events = loitering.update(trajectories)
     clusters = clustering.cluster(trajectories)
+    
+    # --- final loitering visualization ---
+    final_loitering_frame = frame.copy()
+
+    draw_final_loitering(
+        final_loitering_frame,
+        trajectories,
+        final_events
+    )
+
+    # --- trajectory clustering visualization ---
+    frame_clustering_vis = clustering.draw_clusters(
+        frame_vis,
+        trajectories,
+        clusters
+    )
+    clustering_results = clustering.cluster_statistics(clusters)
+
+    cv2.imshow("Final Loitering Analysis", final_loitering_frame)
+    cv2.imshow("Trajectory Clustering", frame_clustering_vis)
 
     print("\n=== FINAL RESULTS ===")
+
     print(f"Total trajectories: {len(trajectories)}")
-    print(f"Clusters: {clusters}")
-    print(f"Loitering events: {all_events[:10]}")
+    print(f"Clusters: {clustering_results if clustering_results else 0}")
+    print(f"Loitering events: {final_events}")
 
     os.makedirs("output_json", exist_ok=True)
     if heatmap is not None:
+        final_events = list(all_events.values())
         DataExporter.export(
             trajectories=trajectories,
-            events=all_events,
+            events=final_events,
             heatmap=heatmap,
+            clusters=clustering_results,
             output_path=f"output_json/{filename}.json"
         )
 
     if writer is not None:
         writer.release()
 
+    cv2.waitKey(0)
     cv2.destroyAllWindows()
 
 

@@ -4,7 +4,7 @@ import json
 class DataExporter:
 
     @staticmethod
-    def export(trajectories, events, heatmap, output_path="output/result.json"):
+    def export(trajectories, events, heatmap, clusters, output_path="output/result.json"):
 
         tracks_json = []
 
@@ -31,11 +31,19 @@ class DataExporter:
                 "duration": event.get("duration")
             })
 
+        clusters_json = []
+        for cluster in clusters:
+            clusters_json.append({
+                "cluster_id": cluster,
+                "route_ids": clusters[cluster]
+            })
+
         heatmap_json = heatmap.get_normalized().tolist()
 
         result = {
             "tracks": tracks_json,
             "events": events_json,
+            "clusters": clusters_json,
             "heatmap": heatmap_json
         }
 
