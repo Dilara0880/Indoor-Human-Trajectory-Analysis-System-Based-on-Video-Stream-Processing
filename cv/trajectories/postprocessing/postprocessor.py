@@ -1,4 +1,4 @@
-from trajectories.postprocessing.stabilizer import (
+from cv.trajectories.postprocessing.stabilizer import (
     TrajectoryStabilizer
 )
 

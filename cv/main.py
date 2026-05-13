@@ -2,16 +2,16 @@ import cv2
 import argparse
 import os
 
-from custom_io.video_reader import VideoReader
-from utils.preprocessing import Preprocessor
-from detection.detector import DetectorTracker
-from trajectories.trajectory_builder import TrajectoryBuilder
-from trajectories.postprocessor import TrajectoryPostprocessor
-from analytics.heatmap import Heatmap
-from analytics.loitering import LoiteringDetector
-from analytics.clustering import TrajectoryClustering
-from data.exporter import DataExporter
-from utils.drawing import draw_bbox, draw_trajectories
+from cv.custom_io.video_reader import VideoReader
+from cv.utils.preprocessing import Preprocessor
+from cv.detection.detector import DetectorTracker
+from cv.trajectories.trajectory_builder import TrajectoryBuilder
+from cv.trajectories.postprocessor import TrajectoryPostprocessor
+from cv.analytics.heatmap import Heatmap
+from cv.analytics.loitering import LoiteringDetector
+from cv.analytics.clustering import TrajectoryClustering
+from cv.data.exporter import DataExporter
+from cv.utils.drawing import draw_bbox, draw_trajectories
 
 
 def main(save_video=False):
