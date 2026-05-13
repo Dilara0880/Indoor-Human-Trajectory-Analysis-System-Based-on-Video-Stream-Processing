@@ -10,7 +10,6 @@ build/
 
 test_input/
 test_output/
-output_json/
 
 *.log
 *.tmp

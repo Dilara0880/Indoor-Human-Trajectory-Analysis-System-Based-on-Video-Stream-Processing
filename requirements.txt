@@ -1,0 +1,11 @@
+opencv-python
+numpy
+scikit-learn
+torch
+torchvision
+ultralytics
+fastapi
+uvicorn
+pandas
+matplotlib
+
