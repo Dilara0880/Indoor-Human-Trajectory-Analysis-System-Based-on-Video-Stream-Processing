@@ -79,7 +79,7 @@ def main(save_video=False):
 
         frame_processed = preprocessor.process(frame)
 
-        raw_tracks = detector_tracker.detect_and_track(frame)
+        raw_tracks = detector_tracker.detect_and_track(frame_processed)
 
         trajectory_builder.update(
             raw_tracks,
