@@ -255,9 +255,11 @@ class TrajectoryClustering:
 
     def cluster_statistics(
         self,
-        clusters
+        clusters,
+        trajectories
     ):
-        cluster_routes = {}
+
+        cluster_data = {}
 
         for label, track_ids in clusters.items():
 
@@ -267,5 +269,48 @@ class TrajectoryClustering:
             if len(track_ids) < self.min_route_size:
                 continue
 
-            cluster_routes[label] = track_ids
-        return cluster_routes
+            representative_track = (
+                self.get_representative_trajectory(
+                    trajectories,
+                    track_ids
+                )
+            )
+
+            if representative_track is None:
+                continue
+
+            cluster_trajectories = {}
+
+            for track_id in track_ids:
+
+                if track_id not in trajectories:
+                    continue
+
+                cluster_trajectories[track_id] = [
+                    {
+                        "x": float(x),
+                        "y": float(y),
+                        "t": float(t)
+                    }
+                    for x, y, t in trajectories[track_id]
+                ]
+
+            cluster_data[int(label)] = {
+
+                "cluster_id": int(label),
+
+                "representative_track": int(
+                    representative_track
+                ),
+
+                "tracks_count": len(track_ids),
+
+                "track_ids": [
+                    int(tid)
+                    for tid in track_ids
+                ],
+
+                "trajectories": cluster_trajectories
+            }
+
+        return cluster_data

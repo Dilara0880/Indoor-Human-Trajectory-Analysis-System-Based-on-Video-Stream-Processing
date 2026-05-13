@@ -1,249 +1,230 @@
 import cv2
 import argparse
 import os
-import time
 
 from custom_io.video_reader import VideoReader
 from utils.preprocessing import Preprocessor
-
 from detection.detector import DetectorTracker
 from trajectories.trajectory_builder import TrajectoryBuilder
-from tracking.stable_tracker import StableTracker
-from tracking.reid_tracker import ReIDTracker
-from tracking.id_mapper import IDMapper
-
+from trajectories.postprocessor import TrajectoryPostprocessor
 from analytics.heatmap import Heatmap
 from analytics.loitering import LoiteringDetector
 from analytics.clustering import TrajectoryClustering
-
 from data.exporter import DataExporter
+from utils.drawing import draw_bbox, draw_trajectories
 
-def get_color(track_id):
-    return (
-        int(track_id * 13) % 255,
-        int(track_id * 17) % 255,
-        int(track_id * 29) % 255
-    )
-
-
-def draw(frame, tracks):
-    for track in tracks:
-        x, y, w, h = track["bbox"]
-        track_id = track["id"]
-
-        color = get_color(track_id)
-
-        cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
-
-        cv2.putText(frame,
-                    f"ID: {track_id}",
-                    (x, y - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    color,
-                    2)
-
-
-def draw_trajectories(frame, trajectories):
-    for track_id, points in trajectories.items():
-
-        color = get_color(track_id)
-
-        for i in range(1, len(points)):
-            x1, y1, _ = points[i - 1]
-            x2, y2, _ = points[i]
-
-            cv2.line(frame, (x1, y1), (x2, y2), color, 2)
-
-def draw_final_loitering(frame, trajectories, events):
-
-    for event in events:
-
-        track_id = event["track_id"]
-
-        if track_id not in trajectories:
-            continue
-
-        points = trajectories[track_id]
-
-        if len(points) < 2:
-            continue
-
-        # trajectory
-        for i in range(1, len(points)):
-
-            x1, y1, _ = points[i - 1]
-            x2, y2, _ = points[i]
-
-            cv2.line(
-                frame,
-                (x1, y1),
-                (x2, y2),
-                (0, 0, 255),
-                3
-            )
-
-        # center zone
-        center_x, center_y = event["center"]
-
-        radius = int(max(event["width"], event["height"]) / 2)
-
-        cv2.circle(
-            frame,
-            (center_x, center_y),
-            max(radius, 40),
-            (0, 0, 255),
-            3
-        )
-
-        # label
-        cv2.putText(
-            frame,
-            f"LOITERING {event['duration']:.1f}s",
-            (center_x - 60, center_y - 50),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (0, 0, 255),
-            2
-        )
 
 def main(save_video=False):
-    video_path= 'test_input/Sens IP Camera retail store.mp4'
-    # video_path = "test_input/cropped_test_video.mp4"
-    # video_path = "/Users/dilaraorazmetova/HSE/diplom/data/test_video.mp4"
-    reader = VideoReader(video_path)
+    video_source = "test_input/Sens IP Camera retail store.mp4"
+
+    reader = VideoReader(video_source)
     preprocessor = Preprocessor(target_size=(640, 480))
     detector_tracker = DetectorTracker()
-
     trajectory_builder = TrajectoryBuilder()
-    stable_tracker = StableTracker(max_distance=100)
-    reid_tracker = ReIDTracker(max_distance=120, max_time_gap=1.5)
-    id_mapper = IDMapper()
+    trajectory_postprocessor = TrajectoryPostprocessor()
 
     heatmap = None
-    loitering = LoiteringDetector(time_threshold=3, area_threshold=12000, window_size=10)
-    clustering = TrajectoryClustering(eps=150, min_samples=1)
+
+    loitering = LoiteringDetector(
+        time_threshold=20,
+        area_threshold=12000,
+        window_size=10
+    )
+
+    clustering = TrajectoryClustering(
+        eps=1.2,
+        min_samples=2
+    )
 
     writer = None
+    real_time = video_source.startswith("http")
 
-    filename = os.path.splitext(os.path.basename(video_path))[0]
+    if not real_time:
+        filename = os.path.splitext(
+            os.path.basename(video_source)
+        )[0]
+    else:
+        filename = video_source.replace("/", "_")
 
-    # --- save video ---
-    if save_video:
+    if save_video and not real_time:
         os.makedirs("test_output", exist_ok=True)
 
         output_path = f"test_output/{filename}_result.mp4"
 
         fps = reader.cap.get(cv2.CAP_PROP_FPS)
-        width = int(reader.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(reader.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+        width = int(
+            reader.cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+        )
+
+        height = int(
+            reader.cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        )
 
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
 
-    frame_count = 0
+        writer = cv2.VideoWriter(
+            output_path,
+            fourcc,
+            fps,
+            (width, height)
+        )
+
     all_events = {}
-    
-    for frame in reader.read():
-        current_events = []
 
-        timestamp = time.time()
-        frame_count += 1
+    for data in reader.read():
+        frame = data["frame"]
+        timestamp = data["timestamp"]
+        frame_id = data["frame_id"]
 
-        # --- preprocessing ---
         frame_processed = preprocessor.process(frame)
-        
-        # --- 1. detection + tracking ---
+
         raw_tracks = detector_tracker.detect_and_track(frame)
 
-        # --- 2. stabilization ---
-        tracks = stable_tracker.update(raw_tracks)
+        trajectory_builder.update(
+            raw_tracks,
+            timestamp
+        )
 
-        # --- 3. re-id ---
-        tracks = reid_tracker.update(tracks, timestamp)
-        # tracks = id_mapper.map(tracks)
-
-        # --- 4. trajectories ---
-        trajectory_builder.update(tracks, timestamp)
         trajectories = trajectory_builder.get_trajectories()
 
-        # --- 5. heatmap ---
+        trajectories = trajectory_postprocessor.process(
+            trajectories
+        )
+
         if heatmap is None:
             h, w = frame.shape[:2]
             heatmap = Heatmap(w, h)
 
-        heatmap.update(tracks)
+        heatmap.update(raw_tracks)
 
-        # --- 6. events ---
-        events = loitering.update(trajectories)
-        current_events.extend(events)
+        current_events = loitering.update(
+            trajectories
+        )
+
         for event in current_events:
-
             track_id = event["track_id"]
-
             all_events[track_id] = event
 
-        # --- 6. heatmap visualization ---
         frame_vis = heatmap.draw(frame.copy())
 
-        draw(frame_vis, tracks)
-        draw_trajectories(frame_vis, trajectories)
+        draw_bbox(frame_vis, raw_tracks)
 
-        # --- FPS ---
-        cv2.putText(frame_vis,
-                    f"Frame: {frame_count}",
-                    (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    (255, 255, 255),
-                    2)
+        draw_trajectories(
+            frame_vis,
+            trajectories
+        )
 
-        # --- saving ---
+        cv2.putText(
+            frame_vis,
+            f"Frame: {frame_id}",
+            (10, 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame_vis,
+            f"Tracks: {len(raw_tracks)}",
+            (10, 60),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame_vis,
+            f"Trajectories: {len(trajectories)}",
+            (10, 90),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
         if writer is not None:
             writer.write(frame_vis)
 
-        cv2.imshow("Tracking System", frame_vis)
+        cv2.imshow(
+            "Trajectory Analysis System",
+            frame_vis
+        )
 
-        if cv2.waitKey(1) & 0xFF == 27:
+        key = cv2.waitKey(1)
+
+        if key == 27:
             break
 
-    # --- final analytics ---
     trajectories = trajectory_builder.get_trajectories()
-    final_events = loitering.update(trajectories)
+
+    trajectories = trajectory_postprocessor.process(
+        trajectories
+    )
+
+    final_events = loitering.update(
+        trajectories
+    )
+
     clusters = clustering.cluster(trajectories)
-    
-    # --- final loitering visualization ---
+
+    clustering_results = clustering.cluster_statistics(
+        clusters,
+        trajectories
+    )
+
     final_loitering_frame = frame.copy()
 
-    draw_final_loitering(
+    loitering.draw_final_loitering(
         final_loitering_frame,
         trajectories,
         final_events
     )
 
-    # --- trajectory clustering visualization ---
     frame_clustering_vis = clustering.draw_clusters(
-        frame_vis,
+        frame.copy(),
         trajectories,
         clusters
     )
-    clustering_results = clustering.cluster_statistics(clusters)
 
-    cv2.imshow("Final Loitering Analysis", final_loitering_frame)
-    cv2.imshow("Trajectory Clustering", frame_clustering_vis)
+    cv2.imshow(
+        "Final Loitering Analysis",
+        final_loitering_frame
+    )
 
-    print("\n=== FINAL RESULTS ===")
+    cv2.imshow(
+        "Trajectory Clustering",
+        frame_clustering_vis
+    )
 
-    print(f"Total trajectories: {len(trajectories)}")
-    print(f"Clusters: {clustering_results if clustering_results else 0}")
-    print(f"Loitering events: {final_events}")
+    print("\n========== FINAL RESULTS ==========")
 
-    os.makedirs("output_json", exist_ok=True)
+    print(
+        f"Total trajectories: "
+        f"{len(trajectories)}"
+    )
+
+    print(
+        f"Detected loitering events: "
+        f"{len(final_events)}"
+    )
+
+    print(
+        f"Trajectory clusters: "
+        f"{clustering_results}"
+    )
+
+    os.makedirs(
+        "output_json",
+        exist_ok=True
+    )
+
     if heatmap is not None:
-        final_events = list(all_events.values())
         DataExporter.export(
             trajectories=trajectories,
-            events=final_events,
+            events=list(all_events.values()),
             heatmap=heatmap,
             clusters=clustering_results,
             output_path=f"output_json/{filename}.json"
@@ -258,7 +239,11 @@ def main(save_video=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--save-video", action="store_true")
+
+    parser.add_argument(
+        "--save-video",
+        action="store_true"
+    )
 
     args = parser.parse_args()
 

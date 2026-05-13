@@ -1,3 +1,6 @@
+import cv2
+
+
 class LoiteringDetector:
 
     def __init__(
@@ -12,6 +15,66 @@ class LoiteringDetector:
         self.area_threshold = area_threshold
         self.window_size = window_size
         self.displacement_threshold = displacement_threshold
+
+    
+    def draw_final_loitering(self, frame, trajectories, events):
+
+        for event in events:
+
+            track_id = event["track_id"]
+
+            if track_id not in trajectories:
+                continue
+
+            points = trajectories[track_id]
+
+            if len(points) < 2:
+                continue
+
+            # trajectory
+            for i in range(1, len(points)):
+
+                x1, y1, _ = points[i - 1]
+                x2, y2, _ = points[i]
+
+                x1 = int(x1)
+                y1 = int(y1)
+
+                x2 = int(x2)
+                y2 = int(y2)
+
+                cv2.line(
+                    frame,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 0, 255),
+                    3
+                )
+
+            # center zone
+            center_x, center_y = event["center"]
+
+            radius = int(max(event["width"], event["height"]) / 2)
+
+            cv2.circle(
+                frame,
+                (center_x, center_y),
+                max(radius, 40),
+                (0, 0, 255),
+                3
+            )
+
+            # label
+            cv2.putText(
+                frame,
+                f"LOITERING {event['duration']:.1f}s",
+                (center_x - 60, center_y - 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (0, 0, 255),
+                2
+            )
+
 
     def update(self, trajectories):
 
